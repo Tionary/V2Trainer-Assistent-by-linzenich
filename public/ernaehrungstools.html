@@ -3350,7 +3350,7 @@
                                                 kcal</span></span>
                                     </div>
                                     <div class="w-full bg-gray-700/50 rounded-full h-2.5 overflow-hidden">
-                                        <div class="bg-blue-500 h-2.5 rounded-full" style="width: 25%"></div>
+                                        <div id="res_prot_bar" class="bg-blue-500 h-2.5 rounded-full" style="width: 25%"></div>
                                     </div>
                                     <div class="text-xs text-gray-500 mt-1">Wichtig für Muskelaufbau & Erhalt</div>
                                 </div>
@@ -3362,7 +3362,7 @@
                                                 kcal</span></span>
                                     </div>
                                     <div class="w-full bg-gray-700/50 rounded-full h-2.5 overflow-hidden">
-                                        <div class="bg-yellow-500 h-2.5 rounded-full" style="width: 25%"></div>
+                                        <div id="res_fat_bar" class="bg-yellow-500 h-2.5 rounded-full" style="width: 25%"></div>
                                     </div>
                                     <div class="text-xs text-gray-500 mt-1">Für Hormone & Gesundheit</div>
                                 </div>
@@ -3374,13 +3374,14 @@
                                                 kcal</span></span>
                                     </div>
                                     <div class="w-full bg-gray-700/50 rounded-full h-2.5 overflow-hidden">
-                                        <div class="bg-[#5cb85c] h-2.5 rounded-full" style="width: 50%"></div>
+                                        <div id="res_carb_bar" class="bg-[#5cb85c] h-2.5 rounded-full" style="width: 50%"></div>
                                     </div>
                                     <div class="text-xs text-gray-500 mt-1">Energie für Dein Training (Restkalorien)
                                     </div>
                                 </div>
                             </div>
 
+                            <div id="res_macro_note" class="hidden text-xs text-gray-400 mt-4"></div>
                             <div
                                 class="mt-8 bg-[#5cb85c]/10 p-4 rounded-lg border border-[#5cb85c]/30 text-sm text-gray-300">
                                 <strong class="text-[#5cb85c]">Tipp:</strong> Versuche Deine Kalorien ungefähr
@@ -4915,6 +4916,40 @@ const situationsDB = [
             return 10 * weight + 6.25 * height - 5 * age + (female ? -161 : 5);
         }
 
+        /* ── Bezugsgewicht für Protein und Fett ───────────────────────────
+           g/kg-Empfehlungen gelten für annähernd normale Körperzusammensetzung.
+           Bei Adipositas auf das volle Gewicht gerechnet, übersteigen Protein
+           und Fett allein schon das Kalorienziel (147 kg → 0 g Kohlenhydrate).
+           · Körperfett gemessen: fettfreie Masse, hochgerechnet auf höchstens
+             25 % (Männer) bzw. 35 % (Frauen) Körperfett
+           · sonst: Gewicht oberhalb von BMI 30 zählt nur zu 25 %
+           Darunter bleibt es beim tatsächlichen Körpergewicht. */
+        function macroRefWeight(weight, height, female, bf) {
+            if (bf > 0 && bf < 100) {
+                const cap = female ? 35 : 25;
+                return bf > cap ? weight * (1 - bf / 100) / (1 - cap / 100) : weight;
+            }
+            const limit = 30 * Math.pow(height / 100, 2);
+            return weight > limit ? limit + 0.25 * (weight - limit) : weight;
+        }
+
+        /* Makros gehen immer im Kalorienziel auf: Lassen Protein und Fett
+           weniger als 10 % für Kohlenhydrate übrig, werden beide anteilig gekürzt. */
+        function calcMacros(totalKcal, refWeight, goal) {
+            let proteinG = refWeight * (goal === 'cut' ? 2.0 : 1.8);
+            let fatG = refWeight;
+            const maxKcal = Math.max(0, totalKcal) * 0.9;
+            const kcal = proteinG * 4.1 + fatG * 9.3;
+            if (kcal > maxKcal) {
+                proteinG *= maxKcal / kcal;
+                fatG *= maxKcal / kcal;
+            }
+            const proteinKcal = proteinG * 4.1;
+            const fatKcal = fatG * 9.3;
+            const carbsKcal = Math.max(0, totalKcal - proteinKcal - fatKcal);
+            return { proteinG, proteinKcal, fatG, fatKcal, carbsG: carbsKcal / 4.1, carbsKcal };
+        }
+
         function calculateCalories() {
             const genderEl = document.querySelector('input[name="calc_gender"]:checked');
             const goalEl = document.querySelector('input[name="calc_goal"]:checked');
@@ -4964,17 +4999,8 @@ const situationsDB = [
             }
 
             const totalKcal = (bmr * pal) + adjustment;
-            const proteinFactor = (goal === 'cut') ? 2.0 : 1.8;
-            const proteinG = weight * proteinFactor;
-            const proteinKcal = proteinG * 4.1;
-
-            const fatG = weight;
-
-            const fatKcal = fatG * 9.3;
-
-            let carbsKcal = totalKcal - proteinKcal - fatKcal;
-            if (carbsKcal < 0) carbsKcal = 0;
-            const carbsG = carbsKcal / 4.1;
+            const refWeight = macroRefWeight(weight, height, female, bf);
+            const { proteinG, proteinKcal, fatG, fatKcal, carbsG, carbsKcal } = calcMacros(totalKcal, refWeight, goal);
 
             el('calc_placeholder').classList.add('hidden');
             el('calc_results').classList.remove('hidden');
@@ -5008,6 +5034,18 @@ const situationsDB = [
             el('res_fat_kcal').textContent = fmt(fatKcal);
             el('res_carb_g').textContent = fmt(carbsG);
             el('res_carb_kcal').textContent = fmt(carbsKcal);
+
+            // Balken zeigen den tatsächlichen Kalorienanteil
+            const macroSum = proteinKcal + fatKcal + carbsKcal || 1;
+            el('res_prot_bar').style.width = `${proteinKcal / macroSum * 100}%`;
+            el('res_fat_bar').style.width = `${fatKcal / macroSum * 100}%`;
+            el('res_carb_bar').style.width = `${carbsKcal / macroSum * 100}%`;
+
+            const refUsed = refWeight < weight;
+            el('res_macro_note').classList.toggle('hidden', !refUsed);
+            el('res_macro_note').textContent = refUsed
+                ? `Protein und Fett sind auf ein Bezugsgewicht von ${nf(refWeight, 1)} kg berechnet, da Fettmasse kaum zusätzlichen Bedarf verursacht.`
+                : '';
 
             const recContainer = document.getElementById('rec_container');
             const recTitle = document.getElementById('rec_title');
