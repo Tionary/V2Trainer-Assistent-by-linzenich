@@ -1972,6 +1972,37 @@
         }
 
         /* Sichtbarkeit: nur in der Analysetiefe „Detail“, teils zielabhängig */
+        .calc-goal-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.75rem;
+        }
+
+        .calc-goal-grid label {
+            display: flex;
+        }
+
+        .calc-goal-grid label > div {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding-left: 0.375rem;
+            padding-right: 0.375rem;
+            font-size: 0.875rem;
+            line-height: 1.25rem;
+        }
+
+        @media (max-width: 420px) {
+            .calc-goal-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        body.calc-goal-hold #calc_target_wrap {
+            display: none;
+        }
+
         .detail-only {
             display: none;
         }
@@ -3165,7 +3196,7 @@
 
                             <div>
                                 <label class="block text-sm font-medium text-gray-400 mb-2">Dein Ziel</label>
-                                <div class="grid grid-cols-2 gap-3">
+                                <div class="calc-goal-grid">
                                     <label class="cursor-pointer">
                                         <input type="radio" name="calc_goal" value="build" class="peer sr-only" checked>
                                         <div
@@ -3177,6 +3208,12 @@
                                         <div
                                             class="text-center py-3 rounded-lg bg-[#0f382d] border border-gray-600 peer-checked:bg-[#5cb85c] peer-checked:text-white peer-checked:border-[#5cb85c] transition-all text-gray-300 font-medium">
                                             Definition (Diät)</div>
+                                    </label>
+                                    <label class="cursor-pointer">
+                                        <input type="radio" name="calc_goal" value="hold" class="peer sr-only">
+                                        <div
+                                            class="text-center py-3 rounded-lg bg-[#0f382d] border border-gray-600 peer-checked:bg-[#5cb85c] peer-checked:text-white peer-checked:border-[#5cb85c] transition-all text-gray-300 font-medium">
+                                            Gewicht halten</div>
                                     </label>
                                 </div>
                             </div>
@@ -3215,6 +3252,15 @@
                                 </select>
                             </div>
 
+                            <!-- Zielgewicht: freiwillig, in beiden Analysetiefen (nicht beim Halten) -->
+                            <div id="calc_target_wrap">
+                                <label class="block text-sm font-medium text-gray-400 mb-2" for="calc_target_weight">Zielgewicht
+                                    (kg) – optional</label>
+                                <input type="number" id="calc_target_weight" placeholder="für die Zeitprognose" min="30"
+                                    max="300" step="0.1"
+                                    class="w-full bg-[#0f382d] border border-gray-600 text-white rounded-lg p-3 focus:ring-1 focus:ring-[#5cb85c] outline-none shadow-inner">
+                            </div>
+
                             <!-- ══ DETAIL · MESSWERTE AUS DER BIA / INBODY ══ -->
                             <div class="detail-only detail-block">
                                 <div class="detail-cap"><span class="material-symbols-outlined">monitor_weight</span>
@@ -3238,10 +3284,10 @@
                                     der Grundumsatz leer, wird er wie in der Basis-Analyse geschätzt.</div>
                             </div>
 
-                            <!-- ══ DETAIL · ZIEL-KÖRPERFETTANTEIL (nur Definition) ══ -->
+                            <!-- ══ DETAIL · TEMPO UND ZIEL-KÖRPERFETTANTEIL (nur Definition) ══ -->
                             <div class="detail-only for-cut detail-block">
                                 <div class="detail-cap"><span class="material-symbols-outlined">flag</span>
-                                    <span>Ziel-Körperfettanteil</span>
+                                    <span>Tempo &amp; Ziel-Körperfettanteil</span>
                                 </div>
                                 <div class="grid grid-cols-2 gap-3">
                                     <div>
@@ -3264,7 +3310,8 @@
                                 </div>
                                 <div class="detail-note">Helms empfiehlt <strong>0,5–1,0 % des Körpergewichts pro
                                         Woche</strong>, um Muskulatur und Kraft zu erhalten. Je schlanker und
-                                    trainierter, desto langsamer.</div>
+                                    trainierter, desto langsamer. Der Ziel-KFA ist optional und zählt nur, wenn kein
+                                    Zielgewicht eingetragen ist.</div>
                             </div>
 
                             <!-- ══ DETAIL · TRAININGSALTER (nur Muskelaufbau) ══ -->
@@ -3333,8 +3380,7 @@
                             </div>
 
                             <!-- ══ DETAIL · PROGNOSE DEFINITION / MUSKELAUFBAU ══ -->
-                            <div id="calc_forecast_cut" class="detail-only for-cut fc-box"></div>
-                            <div id="calc_forecast_build" class="detail-only for-build fc-box"></div>
+                            <div id="calc_forecast" class="fc-box"></div>
 
                             <h4 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
                                 <span class="material-symbols-outlined text-[#5cb85c]">pie_chart</span>
@@ -4715,12 +4761,28 @@ const situationsDB = [
            ═══════════════════════════════════════════════════════════ */
         const CALC_DEPTH_KEY = 'linzenich_calc_depth';
         const KCAL_PER_KG = 7700;
+
+        /* Makro- und Sicherheitsregeln – dieselben wie im Food Coach
+           (dort src/core/constants.js); Änderungen bitte an beiden Stellen. */
+        const MACRO_RULES = {
+            cut: { proteinPerKg: 2.2, fatShare: 0.28 },
+            hold: { proteinPerKg: 2.0, fatShare: 0.30 },
+            build: { proteinPerKg: 2.0, fatShare: 0.28 }
+        };
+        const KCAL_PER_GRAM = { protein: 4, carbs: 4, fat: 9 };
+        const PROTEIN_REFERENCE_BMI = 27;                     // darüber zählt das Gewicht bei diesem BMI
+        const ABSOLUTE_MIN_KCAL = { female: 1400, male: 1700 };
+        const MIN_BMI = 18.5;                                 // kein Zielgewicht darunter
+        const DEFAULT_PACE = 0.5;                             // Basis: % Körpergewicht pro Woche
+        const DEFAULT_EXPERIENCE = 'intermediate';            // Basis: Trainingsalter
+        const MAX_CUT_WEEKS = 312;
+        const GOAL_NAMES = { build: 'Muskelaufbau', cut: 'Definition', hold: 'Gewicht halten' };
         let CALC_PRO = false;
         let lastCalc = null; // letztes Ergebnis für PDF/QR-Code
 
         const CALC_DEPTH_TEXT = {
-            basis: '<strong>Basis</strong> – Grundumsatz wird nach Mifflin-St Jeor aus Geschlecht, Gewicht, Größe und Alter geschätzt, die Zielanpassung erfolgt mit Standardwerten (Aufbau +250 bzw. +200 kcal, Definition −500 kcal).',
-            detail: '<strong>Detail</strong> – gemessener Grundumsatz aus der BIA, Ziel-Körperfettanteil mit Zeitprognose und Kalorienüberschuss nach Trainingsalter (Vorgaben nach Eric Helms, „The Muscle &amp; Strength Pyramid – Nutrition“).'
+            basis: '<strong>Basis</strong> – sichere Voreinstellungen: Grundumsatz geschätzt nach Mifflin-St Jeor, Abnehmen mit 0,5 % des Körpergewichts pro Woche, Aufbau für fortgeschrittene Trainierende. Mit Zielgewicht gibt es eine Zeitprognose.',
+            detail: '<strong>Detail</strong> – zusätzlich einstellbar: Tempo beim Abnehmen, Trainingsalter beim Aufbau sowie gemessener Grundumsatz und Körperfettanteil aus der BIA (Vorgaben nach Eric Helms, „The Muscle &amp; Strength Pyramid – Nutrition“).'
         };
 
         /* Zunahme je Trainingsalter · % Körpergewicht pro Monat */
@@ -4748,6 +4810,7 @@ const situationsDB = [
             const goal = calcGoal();
             document.body.classList.toggle('calc-goal-cut', goal === 'cut');
             document.body.classList.toggle('calc-goal-build', goal === 'build');
+            document.body.classList.toggle('calc-goal-hold', goal === 'hold');
         }
 
         function setCalcDepth(pro) {
@@ -4775,42 +4838,71 @@ const situationsDB = [
             setCalcDepth(stored === 'detail');
         }
 
-        /* ── Abnehm-Prognose: Zielgewicht aus Ziel-KFA, Dauer aus dem Tempo ──
-           Die fettfreie Masse wird als konstant angenommen – genau dafür ist
-           das Tempo von 0,5–1 % pro Woche gedacht (Muskelerhalt). */
-        function projectCut(weight, bf, bfTarget, pace) {
-            const weeklyLossStart = weight * pace / 100;
-            const out = {
-                pace: pace,
-                weeklyLossStart: weeklyLossStart,
-                deficitStart: weeklyLossStart * KCAL_PER_KG / 7,
-                valid: false
+        /* ── Untergrenze ──────────────────────────────────────────────────
+           Die Empfehlung unterschreitet weder den Grundumsatz noch 1.400 kcal
+           (Frauen) bzw. 1.700 kcal (Männer). Liefert zu einem Gewicht das
+           größte erlaubte Defizit. Mit sinkendem Gewicht sinkt der
+           Grundumsatz um 10 kcal je kg (Mifflin-St Jeor). */
+        function deficitCapFor(bmr, pal, weight, female) {
+            const min = female ? ABSOLUTE_MIN_KCAL.female : ABSOLUTE_MIN_KCAL.male;
+            return w => {
+                const bmrAt = bmr - 10 * (weight - w);
+                return Math.max(0, Math.floor(bmrAt * pal - Math.max(bmrAt, min)));
             };
-            if (!(bf > 0) || !(bfTarget > 0) || bfTarget >= bf) return out;
+        }
 
-            const lbm = weight * (1 - bf / 100);
-            const target = lbm / (1 - bfTarget / 100);
+        /* ── Abnehm-Prognose: Defizit aus dem Tempo, begrenzt durch die Untergrenze ──
+           Ziel ist das Zielgewicht oder – mit BIA-Werten – der Ziel-KFA. Dann
+           wird die fettfreie Masse als konstant angenommen; genau dafür ist
+           das Tempo von 0,5–1 % pro Woche gedacht (Muskelerhalt). */
+        function projectCut({ weight, targetWeight, bf, bfTarget, pace, deficitCap }) {
+            const deficitAt = w => Math.min(w * pace / 100 * KCAL_PER_KG / 7, deficitCap(w));
+            const wanted = weight * pace / 100 * KCAL_PER_KG / 7;
+            const deficitStart = deficitAt(weight);
+            const out = {
+                pace, deficitStart,
+                deficitWanted: wanted,
+                capped: deficitStart < wanted,
+                weeklyLossStart: deficitStart * 7 / KCAL_PER_KG,
+                valid: false, unreachable: false
+            };
+
+            let target = targetWeight;
+            if (!(target > 0)) {
+                if (!(bf > 0) || !(bfTarget > 0) || bfTarget >= bf) return out;
+                out.lbm = weight * (1 - bf / 100);
+                out.fromBodyFat = true;
+                target = out.lbm / (1 - bfTarget / 100);
+            }
             if (!(target < weight)) return out;
+            out.targetWeight = target;
 
             let w = weight, weeks = 0;
-            while (w > target && weeks < 312) { w -= w * pace / 100; weeks++; }
+            while (w > target && weeks < MAX_CUT_WEEKS) {
+                w -= deficitAt(w) * 7 / KCAL_PER_KG;
+                weeks++;
+            }
+            if (w > target) { out.unreachable = true; return out; }
 
             out.valid = true;
-            out.lbm = lbm;
-            out.targetWeight = target;
             out.lossTotal = weight - target;
             out.weeks = weeks;
-            out.weeklyLossEnd = target * pace / 100;
-            out.deficitEnd = out.weeklyLossEnd * KCAL_PER_KG / 7;
+            out.deficitEnd = deficitAt(target);
+            out.weeklyLossEnd = out.deficitEnd * 7 / KCAL_PER_KG;
             out.date = new Date(Date.now() + weeks * 7 * 86400000);
             return out;
         }
 
         /* ── Aufbau-Prognose: Überschuss aus dem Trainingsalter ── */
-        function projectGain(weight, expKey) {
+        function projectGain(weight, expKey, targetWeight) {
             const r = GAIN_RATES[expKey] || GAIN_RATES.intermediate;
             const perMonth = weight * r.use / 100;
+            const valid = targetWeight > weight;
+            const weeks = valid ? Math.ceil((targetWeight - weight) / perMonth * 4.345) : 0;
             return {
+                valid, targetWeight, weeks,
+                gainTotal: valid ? targetWeight - weight : 0,
+                date: valid ? new Date(Date.now() + weeks * 7 * 86400000) : null,
                 key: expKey, label: r.label, range: r.range, def: r.def, use: r.use,
                 gainPerMonth: perMonth,
                 gainPerWeek: perMonth / 4.345,
@@ -4825,82 +4917,104 @@ const situationsDB = [
                     <div class="fc-val${isText ? ' fc-val-text' : ''}">${value}${unit ? `<small>${unit}</small>` : ''}</div></div>`;
         }
 
-        function renderCutForecast(info, weight, bf, bfTarget, female, totalKcal, bmr) {
-            const box = el('calc_forecast_cut');
+        function fcWarn(text) {
+            return `<div class="fc-warn"><span class="material-symbols-outlined">warning</span><span>${text}</span></div>`;
+        }
+
+        function renderCutForecast(info, { weight, bf, bfTarget, female, targetNote }) {
             const paceTxt = fmtPace(info.pace);
             let html = `<div class="fc-title"><span class="material-symbols-outlined">timeline</span>
                         Prognose Gewichtsabnahme</div>`;
 
-            if (!info.valid) {
+            if (info.valid) {
+                const from = info.fromBodyFat
+                    ? `Von <strong>${nf(bf, 1)} %</strong> auf <strong>${nf(bfTarget, 1)} %</strong> Körperfett`
+                    : `Von <strong>${nf(weight, 1)} kg</strong> auf <strong>${nf(info.targetWeight, 1)} kg</strong>`;
                 html += `<div class="fc-grid">
-                        ${fcItem('Tempo', paceTxt, '% KG/Woche')}
-                        ${fcItem('Abnahme', nf(info.weeklyLossStart, 2), 'kg/Woche')}
-                        ${fcItem('Defizit', nf(info.deficitStart), 'kcal/Tag')}</div>
-                        <div class="fc-foot">Für die Zeitprognose zusätzlich <strong>aktuellen</strong> und
-                        <strong>Ziel-Körperfettanteil</strong> eintragen (Ziel muss unter dem aktuellen Wert liegen).</div>`;
-                box.innerHTML = html;
-                return;
-            }
-
-            const months = info.weeks / 4.345;
-            html += `<div class="fc-grid">
                     ${fcItem('Zielgewicht', nf(info.targetWeight, 1), 'kg')}
                     ${fcItem('Abzunehmen', nf(info.lossTotal, 1), 'kg')}
                     ${fcItem('Dauer', nf(info.weeks), info.weeks === 1 ? 'Woche' : 'Wochen')}
                     ${fcItem('≈ erreicht am', info.date.toLocaleDateString('de-DE'), '')}
                     ${fcItem('Defizit', nf(info.deficitStart), 'kcal/Tag')}</div>
                     <div class="fc-foot">
-                        Von <strong>${nf(bf, 1)} %</strong> auf <strong>${nf(bfTarget, 1)} %</strong> Körperfett bei
-                        <strong>${paceTxt} % Körpergewicht pro Woche</strong> (≈ ${nf(info.weeklyLossStart, 2)} kg zu Beginn,
-                        ${nf(info.weeklyLossEnd, 2)} kg am Ziel) – das entspricht rund ${nf(months, 1)} Monaten.
-                        Die fettfreie Masse (${nf(info.lbm, 1)} kg) wird dabei als erhalten angenommen.
+                        ${from}: anfangs ≈ ${nf(info.weeklyLossStart, 2)} kg pro Woche, am Ziel
+                        ${nf(info.weeklyLossEnd, 2)} kg – rund ${nf(info.weeks / 4.345, 1)} Monate.
+                        ${info.fromBodyFat ? `Die fettfreie Masse (${nf(info.lbm, 1)} kg) wird dabei als erhalten angenommen.` : ''}
                         Das Defizit sinkt mit dem Körpergewicht: am Ziel noch ${nf(info.deficitEnd)} kcal/Tag –
                         alle 4–6 Wochen nachrechnen.
                     </div>`;
+            } else {
+                html += `<div class="fc-grid">
+                        ${info.capped ? '' : fcItem('Tempo', paceTxt, '% KG/Woche')}
+                        ${fcItem('Abnahme', nf(info.weeklyLossStart, 2), 'kg/Woche')}
+                        ${fcItem('Defizit', nf(info.deficitStart), 'kcal/Tag')}</div>
+                        <div class="fc-foot">${info.deficitStart <= 0
+                            ? 'Bei diesem Verbrauch bleibt kein Spielraum für ein Defizit. Zuerst die Bewegung im Alltag erhöhen.'
+                            : info.unreachable
+                            ? `Mit diesem Verbrauch ist das Ziel von ${nf(info.targetWeight, 1)} kg rechnerisch nicht in absehbarer Zeit erreichbar. Ein Zwischenziel wählen oder die Bewegung erhöhen.`
+                            : `Für die Zeitprognose ein <strong>Zielgewicht</strong> eintragen${CALC_PRO
+                                ? ' – oder den <strong>aktuellen</strong> und den <strong>Ziel-Körperfettanteil</strong>' : ''}.`}</div>`;
+            }
 
-            const floor = female ? 16 : 8;
-            if (bfTarget < floor) {
-                html += `<div class="fc-warn"><span class="material-symbols-outlined">warning</span>
-                        <span>Ein Ziel unter ${floor} % liegt im Wettkampfbereich. Helms rät, nicht dauerhaft unter
-                        ${female ? '16–18' : '8–10'} % zu diäten – Hunger, Leistungs- und Hormonstatus leiden.</span></div>`;
+            if (targetNote) html += fcWarn(targetNote);
+            const bfFloor = female ? 16 : 8;
+            if (bfTarget > 0 && bfTarget < bfFloor) {
+                html += fcWarn(`Ein Ziel unter ${bfFloor} % liegt im Wettkampfbereich. Helms rät, nicht dauerhaft unter
+                        ${female ? '16–18' : '8–10'} % zu diäten – Hunger, Leistungs- und Hormonstatus leiden.`);
             }
-            if (totalKcal < bmr) {
-                html += `<div class="fc-warn"><span class="material-symbols-outlined">warning</span>
-                        <span>Die Zufuhr liegt mit ${nf(totalKcal)} kcal unter dem Grundumsatz (${nf(bmr)} kcal).
-                        Langsameres Tempo wählen oder den Verbrauch über Bewegung erhöhen.</span></div>`;
-            }
-            box.innerHTML = html;
+            if (!CALC_PRO && !info.capped) html += `<div class="fc-hint">Gerechnet mit ${paceTxt} % des Körpergewichts pro Woche.
+                        Ein anderes Tempo lässt sich unter „Detail“ wählen.</div>`;
+            return html;
         }
 
-        function renderBuildForecast(info, weight, bf, female, totalKcal) {
-            const box = el('calc_forecast_build');
+        function renderBuildForecast(info, { bf, female, targetNote }) {
             let html = `<div class="fc-title"><span class="material-symbols-outlined">trending_up</span>
                         Prognose Muskelaufbau</div>
                         <div class="fc-grid">
                         ${fcItem('Trainingsalter', info.label, '', true)}
-                        ${fcItem('Zielrate KG/Monat', info.range, '', true)}
                         ${fcItem('Zunahme', nf(info.gainPerMonth, 2), 'kg/Monat')}
-                        ${fcItem('Überschuss', '+' + nf(info.surplus), 'kcal/Tag')}</div>
+                        ${fcItem('Überschuss', '+' + nf(info.surplus), 'kcal/Tag')}
+                        ${info.valid ? fcItem('Dauer', nf(info.weeks), info.weeks === 1 ? 'Woche' : 'Wochen') +
+                            fcItem('≈ erreicht am', info.date.toLocaleDateString('de-DE'), '') : ''}</div>
                         <div class="fc-foot">
-                            Einstufung „${info.label}“ – ${info.def}. Daraus ergibt sich eine Zielzunahme von
-                            ${nf(info.gainPerMonth, 2)} kg pro Monat (≈ ${nf(info.gainPerWeek, 2)} kg pro Woche);
+                            Einstufung „${info.label}“ – ${info.def}. Zielrate ${info.range} des Körpergewichts pro Monat,
+                            also ${nf(info.gainPerMonth, 2)} kg (≈ ${nf(info.gainPerWeek, 2)} kg pro Woche);
                             der Korridor liegt bei +${nf(info.surplusLo)} bis +${nf(info.surplusHi)} kcal pro Tag.
                             Schneller zuzunehmen bringt kaum mehr Muskulatur, aber deutlich mehr Fett.
                         </div>
                         <div class="fc-hint">Kontrolle: Körpergewicht 3× pro Woche wiegen und den Wochenschnitt über
                             2–3 Wochen betrachten. Bleibt die Zunahme aus, den Überschuss um ~100 kcal anheben.</div>`;
 
+            if (targetNote) html += fcWarn(targetNote);
             const cap = female ? 23 : 15;
-            if (bf > 0 && bf > cap) {
-                html += `<div class="fc-warn"><span class="material-symbols-outlined">warning</span>
-                        <span>Mit ${nf(bf, 1)} % Körperfett liegt der Start über den von Helms empfohlenen
+            if (bf > cap) {
+                html += fcWarn(`Mit ${nf(bf, 1)} % Körperfett liegt der Start über den von Helms empfohlenen
                         ~${cap} % für ${female ? 'Frauen' : 'Männer'}. Eine kurze Definitionsphase vorweg schafft mehr
-                        Spielraum für die Aufbauphase.</span></div>`;
+                        Spielraum für die Aufbauphase.`);
             } else if (bf > 0) {
                 html += `<div class="fc-hint">Während der Aufbauphase darf der Körperfettanteil um 3–5 Prozentpunkte
                         steigen (auf ca. ${nf(bf + 4, 1)} %), danach empfiehlt sich ein kurzer „Mini-Cut“.</div>`;
             }
-            box.innerHTML = html;
+            if (!CALC_PRO) html += `<div class="fc-hint">Gerechnet für fortgeschrittene Trainierende. Anfänger
+                        und weit Fortgeschrittene lassen sich unter „Detail“ einstellen.</div>`;
+            return html;
+        }
+
+        function renderHoldForecast() {
+            return `<div class="fc-title"><span class="material-symbols-outlined">flag</span>Gewicht halten</div>
+                    <div class="fc-foot">Zufuhr gleich Verbrauch, ohne Defizit und ohne Überschuss. Schwankt das Gewicht
+                    über mehrere Wochen in eine Richtung, neu rechnen.</div>`;
+        }
+
+        /* Freiwilliges Zielgewicht: Unpassende Werte werden benannt, nicht verrechnet */
+        function readTargetWeight(goal, weight, height) {
+            const target = parseFloat(el('calc_target_weight').value);
+            if (goal === 'hold' || !(target > 0)) return { target: NaN, note: '' };
+            const min = MIN_BMI * Math.pow(height / 100, 2);
+            if (goal === 'build' && target <= weight) return { target: NaN, note: 'Zum Aufbauen muss das Zielgewicht über dem aktuellen Gewicht liegen – es wurde nicht berücksichtigt.' };
+            if (goal === 'cut' && target >= weight) return { target: NaN, note: 'Zum Abnehmen muss das Zielgewicht unter dem aktuellen Gewicht liegen – es wurde nicht berücksichtigt.' };
+            if (goal === 'cut' && target < min) return { target: NaN, note: `Ein Zielgewicht unter ${nf(min, 1)} kg (BMI 18,5) ist nicht vorgesehen – es wurde nicht berücksichtigt.` };
+            return { target, note: '' };
         }
 
         /* ── Grundumsatz nach Mifflin-St Jeor (1990) ──────────────────────
@@ -4916,38 +5030,25 @@ const situationsDB = [
             return 10 * weight + 6.25 * height - 5 * age + (female ? -161 : 5);
         }
 
-        /* ── Bezugsgewicht für Protein und Fett ───────────────────────────
-           g/kg-Empfehlungen gelten für annähernd normale Körperzusammensetzung.
-           Bei Adipositas auf das volle Gewicht gerechnet, übersteigen Protein
-           und Fett allein schon das Kalorienziel (147 kg → 0 g Kohlenhydrate).
-           · Körperfett gemessen: fettfreie Masse, hochgerechnet auf höchstens
-             25 % (Männer) bzw. 35 % (Frauen) Körperfett
-           · sonst: Gewicht oberhalb von BMI 30 zählt nur zu 25 %
-           Darunter bleibt es beim tatsächlichen Körpergewicht. */
-        function macroRefWeight(weight, height, female, bf) {
-            if (bf > 0 && bf < 100) {
-                const cap = female ? 35 : 25;
-                return bf > cap ? weight * (1 - bf / 100) / (1 - cap / 100) : weight;
-            }
-            const limit = 30 * Math.pow(height / 100, 2);
-            return weight > limit ? limit + 0.25 * (weight - limit) : weight;
+        /* ── Makros ───────────────────────────────────────────────────────
+           Protein je kg Körpergewicht, höchstens auf das Gewicht bei BMI 27
+           gerechnet (Fettgewebe braucht kein Eiweiß). Fett als Anteil der
+           Kalorien, Kohlenhydrate sind der Rest. Reicht das Budget nicht,
+           wird zuerst Fett gekürzt, nie Protein. */
+        function proteinRefWeight(weight, height) {
+            return Math.min(weight, PROTEIN_REFERENCE_BMI * Math.pow(height / 100, 2));
         }
 
-        /* Makros gehen immer im Kalorienziel auf: Lassen Protein und Fett
-           weniger als 10 % für Kohlenhydrate übrig, werden beide anteilig gekürzt. */
         function calcMacros(totalKcal, refWeight, goal) {
-            let proteinG = refWeight * (goal === 'cut' ? 2.0 : 1.8);
-            let fatG = refWeight;
-            const maxKcal = Math.max(0, totalKcal) * 0.9;
-            const kcal = proteinG * 4.1 + fatG * 9.3;
-            if (kcal > maxKcal) {
-                proteinG *= maxKcal / kcal;
-                fatG *= maxKcal / kcal;
-            }
-            const proteinKcal = proteinG * 4.1;
-            const fatKcal = fatG * 9.3;
+            const rule = MACRO_RULES[goal];
+            const proteinG = Math.round(refWeight * rule.proteinPerKg);
+            const proteinKcal = proteinG * KCAL_PER_GRAM.protein;
+            const fatG = Math.max(0, Math.min(
+                Math.round(totalKcal * rule.fatShare / KCAL_PER_GRAM.fat),
+                Math.floor((totalKcal - proteinKcal) / KCAL_PER_GRAM.fat)));
+            const fatKcal = fatG * KCAL_PER_GRAM.fat;
             const carbsKcal = Math.max(0, totalKcal - proteinKcal - fatKcal);
-            return { proteinG, proteinKcal, fatG, fatKcal, carbsG: carbsKcal / 4.1, carbsKcal };
+            return { proteinG, proteinKcal, fatG, fatKcal, carbsG: carbsKcal / KCAL_PER_GRAM.carbs, carbsKcal };
         }
 
         function calculateCalories() {
@@ -4975,31 +5076,28 @@ const situationsDB = [
             const bf = CALC_PRO ? parseFloat(el('calc_bf').value) : NaN;
             const bfTarget = CALC_PRO ? parseFloat(el('calc_bf_target').value) : NaN;
 
+            const { target: targetWeight, note: targetNote } = readTargetWeight(goal, weight, height);
+
             let adjustment = 0;
             let noteExtra = '';
             let cutInfo = null, buildInfo = null;
 
             if (goal === 'build') {
-                if (CALC_PRO) {
-                    buildInfo = projectGain(weight, el('calc_exp').value);
-                    adjustment = Math.round(buildInfo.surplus);
-                    noteExtra = ` · ${buildInfo.label}`;
-                } else {
-                    adjustment = female ? 200 : 250;
-                }
-            } else {
-                if (CALC_PRO) {
-                    const pace = parseFloat(el('calc_pace').value) || 0.5;
-                    cutInfo = projectCut(weight, bf, bfTarget, pace);
-                    adjustment = -Math.round(cutInfo.deficitStart);
-                    noteExtra = ` · ${fmtPace(pace)} %/Woche`;
-                } else {
-                    adjustment = -500;
-                }
+                buildInfo = projectGain(weight, CALC_PRO ? el('calc_exp').value : DEFAULT_EXPERIENCE, targetWeight);
+                adjustment = Math.round(buildInfo.surplus);
+                if (CALC_PRO) noteExtra = ` · ${buildInfo.label}`;
+            } else if (goal === 'cut') {
+                const pace = CALC_PRO ? parseFloat(el('calc_pace').value) || DEFAULT_PACE : DEFAULT_PACE;
+                cutInfo = projectCut({
+                    weight, targetWeight, bf, bfTarget, pace,
+                    deficitCap: deficitCapFor(bmr, pal, weight, female)
+                });
+                adjustment = -Math.round(cutInfo.deficitStart);
+                if (!cutInfo.capped) noteExtra = ` · ${fmtPace(pace)} %/Woche`;
             }
 
-            const totalKcal = (bmr * pal) + adjustment;
-            const refWeight = macroRefWeight(weight, height, female, bf);
+            const totalKcal = Math.round(bmr * pal + adjustment);
+            const refWeight = proteinRefWeight(weight, height);
             const { proteinG, proteinKcal, fatG, fatKcal, carbsG, carbsKcal } = calcMacros(totalKcal, refWeight, goal);
 
             el('calc_placeholder').classList.add('hidden');
@@ -5014,12 +5112,14 @@ const situationsDB = [
             el('res_activity_kcal').textContent = `+${fmt(activityKcal)}`;
             el('res_base_src').textContent = bmrIsMeasured ? 'gemessen' : 'Mifflin-St Jeor';
 
-            const goalText = (goal === 'build') ? "Muskelaufbau" : "Definition";
             const adjSign = (adjustment > 0) ? "+" : "";
-            el('res_note').textContent = `Ziel: ${goalText} (${adjSign}${fmt(adjustment)} kcal${noteExtra})`;
+            el('res_note').textContent = goal === 'hold'
+                ? `Ziel: ${GOAL_NAMES.hold}`
+                : `Ziel: ${GOAL_NAMES[goal]} (${adjSign}${fmt(adjustment)} kcal${noteExtra})`;
 
-            if (CALC_PRO && cutInfo) renderCutForecast(cutInfo, weight, bf, bfTarget, female, totalKcal, bmr);
-            if (CALC_PRO && buildInfo) renderBuildForecast(buildInfo, weight, bf, female, totalKcal);
+            const ctx = { weight, bf, bfTarget, female, targetNote };
+            el('calc_forecast').innerHTML = cutInfo ? renderCutForecast(cutInfo, ctx)
+                : buildInfo ? renderBuildForecast(buildInfo, ctx) : renderHoldForecast();
 
             lastCalc = {
                 pro: CALC_PRO, goal, female, weight, height, age, pal,
@@ -5044,7 +5144,7 @@ const situationsDB = [
             const refUsed = refWeight < weight;
             el('res_macro_note').classList.toggle('hidden', !refUsed);
             el('res_macro_note').textContent = refUsed
-                ? `Protein und Fett sind auf ein Bezugsgewicht von ${nf(refWeight, 1)} kg berechnet, da Fettmasse kaum zusätzlichen Bedarf verursacht.`
+                ? `Protein ist auf ein Bezugsgewicht von ${nf(refWeight, 1)} kg (BMI ${PROTEIN_REFERENCE_BMI}) berechnet, da Fettgewebe kaum Eiweiß braucht.`
                 : '';
 
             const recContainer = document.getElementById('rec_container');
@@ -5058,6 +5158,11 @@ const situationsDB = [
                 recTitle.textContent = "Kreatin & Aminosäuren";
                 recIcon.textContent = "bolt";
                 recText.textContent = "Für mehr Kraft im Training und bessere Regeneration empfehlen wir Dir unser reines Kreatin Monohydrat und hochwertige Aminosäuren.";
+            } else if (goal === 'hold') {
+                recCat.textContent = "Gesundheit & Erhalt";
+                recTitle.textContent = "Aminosäuren & Omega-3";
+                recIcon.textContent = "shield";
+                recText.textContent = "Unterstütze Deine Regeneration mit Aminosäuren und ergänze Deine Ernährung mit hochwertigen Omega-3 Fettsäuren.";
             } else {
                 recCat.textContent = "Gesundheit & Erhalt";
                 recTitle.textContent = "Aminosäuren & Omega-3";
@@ -5078,7 +5183,8 @@ const situationsDB = [
         };
         const PDF_SUPPLEMENTS_BY_GOAL = {
             build: { title: 'Kreatin & Aminosäuren', items: ['creatine', 'amino'] },
-            cut: { title: 'Aminosäuren & Omega-3', items: ['amino', 'omega3'] }
+            cut: { title: 'Aminosäuren & Omega-3', items: ['amino', 'omega3'] },
+            hold: { title: 'Aminosäuren & Omega-3', items: ['amino', 'omega3'] }
         };
 
         /* Farben der Makro-Balken im Rechner (Tailwind blue-500 / yellow-500 / Markengrün) */
@@ -5184,11 +5290,12 @@ const situationsDB = [
             let html = `<div class="kpi"><div class="g3">
                     ${card('Grundumsatz', r(c.bmr), c.bmrIsMeasured ? 'gemessen per BIA' : 'Verbrauch in völliger Ruhe')}
                     ${card('Tagesbedarf', r(daily), 'damit hältst Du Dein Gewicht')}
-                    ${card('Dein Ziel', r(c.totalKcal), isBuild ? 'für sauberen Muskelaufbau' : 'um gezielt Fett zu verlieren', true)}
+                    ${card('Dein Ziel', r(c.totalKcal), { build: 'für sauberen Muskelaufbau', cut: 'um gezielt Fett zu verlieren', hold: 'um Dein Gewicht zu halten' }[c.goal], true)}
                 </div></div>`;
 
-            // Detail: Zeitraum · Basis: kurze Anleitung
-            if (c.pro) {
+            // Zeitraum, sobald es eine Prognose gibt (Detail immer) · sonst kurze Anleitung
+            const forecast = c.cutInfo || c.buildInfo;
+            if (forecast && (c.pro || forecast.valid)) {
                 const today = new Date();
                 const cell = (cap, num, unit, txt) => `<div><div class="cap">${cap}</div>
                     <div class="num">${num}${unit ? `<small>${unit}</small>` : ''}</div>${txt ? `<div class="txt mut">${txt}</div>` : ''}</div>`;
@@ -5196,14 +5303,19 @@ const situationsDB = [
                 if (c.cutInfo && c.cutInfo.valid) {
                     const i = c.cutInfo;
                     cells = cell('Zeitraum', `${i.weeks}`, i.weeks === 1 ? 'Woche' : 'Wochen', `${d(today)} – ${d(i.date)}`) +
-                        cell('Zielgewicht', nf(i.targetWeight, 1), 'kg', `bei ${nf(c.bfTarget, 1)} % Körperfett`) +
+                        cell('Zielgewicht', nf(i.targetWeight, 1), 'kg', i.fromBodyFat ? `bei ${nf(c.bfTarget, 1)} % Körperfett` : `aktuell ${nf(c.weight, 1)} kg`) +
                         cell('Abnahme', nf(i.weeklyLossStart, 2), 'kg/Woche', `insgesamt ${nf(i.lossTotal, 1)} kg`);
                 } else if (c.cutInfo) {
                     const i = c.cutInfo;
-                    cells = cell('Tempo', fmtPace(i.pace), '% KG/Woche', 'Deines Körpergewichts') +
+                    cells = cell('Tempo', nf(i.weeklyLossStart / c.weight * 100, 2), '% KG/Woche', 'Deines Körpergewichts') +
                         cell('Abnahme', nf(i.weeklyLossStart, 2), 'kg/Woche', `≈ ${nf(i.weeklyLossStart * 4.345, 1)} kg pro Monat`) +
                         cell('Defizit', r(i.deficitStart), 'kcal/Tag', 'unter Deinem Tagesbedarf');
-                } else if (c.buildInfo) {
+                } else if (c.buildInfo.valid) {
+                    const i = c.buildInfo;
+                    cells = cell('Zeitraum', `${i.weeks}`, i.weeks === 1 ? 'Woche' : 'Wochen', `${d(today)} – ${d(i.date)}`) +
+                        cell('Zielgewicht', nf(i.targetWeight, 1), 'kg', `aktuell ${nf(c.weight, 1)} kg`) +
+                        cell('Zunahme', nf(i.gainPerMonth, 2), 'kg/Monat', `insgesamt ${nf(i.gainTotal, 1)} kg`);
+                } else {
                     const i = c.buildInfo;
                     const end = new Date(today.getTime() + BUILD_PHASE_WEEKS * 7 * 86400000);
                     cells = cell('Zeitraum', `${BUILD_PHASE_WEEKS}`, 'Wochen', `${d(today)} – ${d(end)}`) +
@@ -5214,9 +5326,13 @@ const situationsDB = [
             } else {
                 html += MemberPdf.section('So setzt Du es um', `<ul class="tips" style="margin-top:0">
                     <li>Iss an Trainings- und Ruhetagen ungefähr gleich viel.</li>
-                    <li>Wiege Dich einmal pro Woche morgens unter gleichen Bedingungen – ideal ist ${isBuild
-                        ? 'ein Plus von 0,25–0,5 kg pro Woche'
-                        : 'ein Minus von 0,5–1 % Deines Körpergewichts pro Woche'}.</li></ul>`);
+                    <li>Wiege Dich einmal pro Woche morgens unter gleichen Bedingungen – ${{
+                        build: () => `ideal ist ein Plus von rund ${nf(c.buildInfo.gainPerWeek, 2)} kg pro Woche`,
+                        cut: () => c.cutInfo.deficitStart > 0
+                            ? `zu erwarten ist anfangs ein Minus von rund ${nf(c.cutInfo.weeklyLossStart, 2)} kg pro Woche`
+                            : 'mehr Bewegung im Alltag schafft Spielraum zum Abnehmen',
+                        hold: () => 'ideal ist, wenn Dein Gewicht über mehrere Wochen gleich bleibt'
+                    }[c.goal]()}.</li></ul>`);
             }
 
             // Makronährstoffe – farbiger Balken wie im Kalorienrechner
@@ -5328,16 +5444,17 @@ const situationsDB = [
             const isBuild = c.goal === 'build';
             const adj = Math.round(Math.abs(c.adjustment)).toLocaleString('de-DE');
             const legal = (c.bmrIsMeasured ? '*Grundumsatz gemessen per BIA/InBody' : '*Grundumsatz geschätzt nach Mifflin-St Jeor') +
-                (c.pro ? ', Zielanpassung und Prognose nach Eric Helms' : '') +
+                (c.goal === 'hold' ? '' : ', Zielanpassung und Prognose nach Eric Helms') +
                 '. Alle Werte gerundet. Richtwerte für gesunde Erwachsene – kein Ersatz für ärztliche Beratung.';
 
             MemberPdf.create({
                 eyebrow: `Deine Kalorienempfehlung${c.pro ? ' · Detailanalyse' : ''}`,
                 headline: `${Math.round(c.totalKcal).toLocaleString('de-DE')} kcal pro Tag`,
-                sub: isBuild ? `Moderater Überschuss von +${adj} kcal über Deinem Tagesbedarf`
+                sub: c.goal === 'hold' || !c.adjustment ? 'So viel, wie Du am Tag verbrauchst'
+                    : isBuild ? `Moderater Überschuss von +${adj} kcal über Deinem Tagesbedarf`
                     : `Defizit von ${adj} kcal unter Deinem Tagesbedarf`,
                 facts: calcPdfFacts(c),
-                stoerer: { small: 'Dein Ziel', lines: isBuild ? ['Muskel-', 'aufbau'] : ['Definition'] },
+                stoerer: { small: 'Dein Ziel', lines: { build: ['Muskel-', 'aufbau'], cut: ['Definition'], hold: ['Gewicht', 'halten'] }[c.goal] },
                 css: CALC_PDF_CSS,
                 body: calcPdfBody(c, coachingInfo),
                 legal,
